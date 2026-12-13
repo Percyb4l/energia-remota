@@ -1,0 +1,117 @@
+name: CI/CD
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE_NAME: ghcr.io/${{ github.repository }}
+
+jobs:
+  quality:
+    name: Tests and SonarCloud
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Unit tests and coverage
+        run: pytest
+
+      - name: SonarCloud analysis
+        uses: SonarSource/sonarqube-scan-action@v7
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  build-and-push:
+    name: Build and push image
+    needs: quality
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.version }}
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set image metadata
+        id: meta
+        run: |
+          VERSION="${GITHUB_SHA::7}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "image=${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.version }}
+            ${{ env.IMAGE_NAME }}:latest
+          build-args: |
+            APP_VERSION=${{ steps.meta.outputs.version }}
+
+  deploy-rolling:
+    name: Rolling deployment
+    needs: build-and-push
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull new image
+        run: docker pull ${{ needs.build-and-push.outputs.image }}:${{ needs.build-and-push.outputs.image_tag }}
+
+      - name: Rolling update (one instance at a time)
+        env:
+          IMAGE: ${{ needs.build-and-push.outputs.image }}:${{ needs.build-and-push.outputs.image_tag }}
+          APP_VERSION: ${{ needs.build-and-push.outputs.image_tag }}
+        run: |
+          chmod +x scripts/rolling-deploy.sh
+          ./scripts/rolling-deploy.sh
+
+      - name: Verify both instances report the new version
+        run: |
+          set -e
+          for port in 8081 8082; do
+            body=$(curl -fsS "http://127.0.0.1:${port}/version")
+            echo "port ${port}: ${body}"
+            echo "${body}" | grep -q "${{ needs.build-and-push.outputs.image_tag }}"
+          done
+
+      - name: Smoke test catalog endpoint
+        run: |
+          curl -fsS -X POST http://127.0.0.1:8081/comando \
+            -H "Content-Type: application/json" \
+            -d '{"comando":"publicar;Sol del Valle;Granja Jamundi;solar;500;280"}'
+          echo
+          curl -fsS http://127.0.0.1:8081/catalogo
+          echo

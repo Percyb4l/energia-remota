@@ -1,40 +1,84 @@
 # Energia remota
 
-Programa pequeno para publicar ofertas de plantas, elegir una y consultar los paneles del generador, del consumidor y del administrador.
+Small remote-energy market: generators publish plant offers, consumers contract energy, and three panels (generator, consumer, admin) show the result.
 
-## Ejecutar
+## Team
+
+- Jhonnier Andres Becerra
+- Juan Pablo Montealegre
+- Andres Fernando Barbosa
+- Freddy Alexander Melo Buitrago
+- Angie Valencia Quenan
+- Yoselin Natalia Cardona Serna
+
+## Run the CLI demo
 
 ```bash
 python -m energia_remota
 ```
 
-El comando se corre desde esta carpeta. Para usarlo a mano:
+## Run the HTTP API
 
-```text
-publicar;Sol del Valle;Granja Jamundi;solar;500;280
-catalogo
-contratar;Colegio San Pedro;OF-1;40
-generador;Sol del Valle
-consumidor;Colegio San Pedro
-admin
+```bash
+set PYTHONPATH=src
+python -m energia_remota.api
 ```
 
-## Pruebas
+Endpoints:
+
+- `GET /health`
+- `GET /version`
+- `GET /catalogo`
+- `POST /comando` with body `{"comando":"publicar;Sol del Valle;Granja Jamundi;solar;500;280"}`
+
+## Tests
 
 ```bash
 pip install -r requirements.txt
 pytest
 ```
 
-La cobertura minima es 60 %. La prueba de Jhonnier esta en `tests/test_jhonnier.py`. Cada integrante agrega la suya en `tests/`.
+Minimum coverage: 60%.
 
-## Pipeline
+## Deployment strategy
 
-En cada push, GitHub Actions ejecuta las pruebas y envia el resultado a SonarCloud. SonarCloud mide cobertura, complejidad ciclomatica, duplicacion, deuda tecnica y code smells.
+We use **rolling deployment**. Full explanation (required for the final submission):
 
-Antes del primer push:
+👉 [DEPLOYMENT_STRATEGY.md](./DEPLOYMENT_STRATEGY.md)
 
-1. Crear el repositorio de GitHub con el contenido de esta carpeta.
-2. Entrar a https://sonarcloud.io, importar ese repositorio y copiar el token.
-3. En GitHub, guardar el token como secreto `SONAR_TOKEN`.
-4. En `sonar-project.properties`, cambiar `sonar.organization` y `sonar.projectKey` por los valores que muestre SonarCloud.
+Video speaking notes:
+
+👉 [VIDEO_SCRIPT.md](./VIDEO_SCRIPT.md)
+
+## DevOps pipeline (CI → CD)
+
+On every push/PR:
+
+1. `pytest` + coverage
+2. SonarCloud analysis
+
+On every push to `main` after CI is green:
+
+3. Build Docker image
+4. Push image to GitHub Container Registry (`ghcr.io`)
+5. Rolling deploy: update `energia-1`, health-check, then update `energia-2`
+
+Workflow file: `.github/workflows/ci-cd.yml`
+
+### Local rolling deploy (Windows)
+
+```powershell
+docker build -t ghcr.io/percyb4l/energia-remota:demo .
+$env:IMAGE = "ghcr.io/percyb4l/energia-remota:demo"
+$env:APP_VERSION = "demo"
+./scripts/rolling-deploy.ps1
+```
+
+Then open:
+
+- http://127.0.0.1:8081/version
+- http://127.0.0.1:8082/version
+
+## Repository
+
+https://github.com/Percyb4l/energia-remota
